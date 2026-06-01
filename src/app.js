@@ -31,6 +31,7 @@ const state = {
 
 const els = {
   deckFile: document.querySelector("#deckFile"),
+  deckFolder: document.querySelector("#deckFolder"),
   loadSample: document.querySelector("#loadSample"),
   exportDeck: document.querySelector("#exportDeck"),
   refreshSlides: document.querySelector("#refreshSlides"),
@@ -74,6 +75,7 @@ const els = {
 };
 
 els.deckFile.addEventListener("change", handleFileUpload);
+els.deckFolder.addEventListener("change", handleFolderUpload);
 els.loadSample.addEventListener("click", () => loadDeck(sampleDeck(), "sample-html-ppt.html"));
 els.exportDeck.addEventListener("click", exportDeck);
 els.refreshSlides.addEventListener("click", refreshSlides);
@@ -151,7 +153,16 @@ els.deckFrame.addEventListener("load", () => {
   showSlide(0);
   setMode(state.mode);
   setZoom(state.zoom);
-  setStatus("点击画布元素开始编辑");
+  // Delay check so images have time to attempt loading
+  setTimeout(() => {
+    const imgs = [...state.doc.querySelectorAll("img")];
+    const broken = imgs.filter((img) => !img.complete || img.naturalWidth === 0);
+    if (broken.length > 0) {
+      setStatus(`⚠️ 载入完成（${broken.length} 张图片资源缺失，建议下方使用「上传文件夹」重新导入）`);
+    } else {
+      setStatus("点击画布元素开始编辑");
+    }
+  }, 600);
 });
 
 function installEditorRuntime() {
@@ -620,12 +631,19 @@ function createMediaElement(file, src) {
   } else {
     media.alt = file.name;
   }
+  // Center within the current slide's visible bounds
+  const slide = state.slides[state.currentSlide] || state.doc.body;
+  const slideRect = slide.getBoundingClientRect();
+  const w = Math.min(640, Math.max(200, Math.round(slideRect.width * 0.5)));
+  const h = Math.min(360, Math.max(150, Math.round(slideRect.height * 0.45)));
+  const left = Math.max(0, Math.round((slideRect.width - w) / 2));
+  const top = Math.max(0, Math.round((slideRect.height - h) / 2));
   media.style.cssText = [
     "position:absolute",
-    "left:140px",
-    "top:140px",
-    "width:640px",
-    "height:360px",
+    `left:${left}px`,
+    `top:${top}px`,
+    `width:${w}px`,
+    `height:${h}px`,
     "object-fit:cover",
     "z-index:18",
   ].join(";");
@@ -859,6 +877,110 @@ function resizeMove(event) {
 function endResize() {
   state.resizeDrag = null;
   syncInspector();
+}
+
+// ─── Folder Upload & Asset Inlining ────────────────────────────────────────────────────
+
+async function handleFolderUpload(event) {
+  const files = [...event.target.files];
+  if (!files.length) return;
+
+  // Find the main HTML file (prefer index.html, then any .html)
+  const htmlFile =
+    files.find((f) => f.name.toLowerCase() === "index.html") ||
+    files.find((f) => /\.html?$/i.test(f.name));
+
+  if (!htmlFile) {
+    setStatus("文件夹中未找到 HTML 文件");
+    return;
+  }
+
+  setStatus("正在处理资源文件...");
+
+  // Build asset map: various path forms → dataURL
+  const assetMap = new Map();
+  const assetFiles = files.filter((f) =>
+    /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|mp4|webm|ogg|mov|avi|mkv|woff2?|ttf|otf|eot)$/i.test(f.name)
+  );
+
+  await Promise.all(
+    assetFiles.map(async (file) => {
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        // Strip top-level folder name from webkitRelativePath
+        const parts = file.webkitRelativePath.split("/");
+        parts.shift();
+        const relPath = parts.join("/");
+        assetMap.set(relPath, dataUrl);          // images/bg.jpg
+        assetMap.set("./" + relPath, dataUrl);   // ./images/bg.jpg
+        assetMap.set("../" + relPath, dataUrl);  // ../images/bg.jpg (from css subdirs)
+        assetMap.set(file.name, dataUrl);        // bg.jpg (filename only)
+      } catch (e) {
+        console.warn("[folder-upload] failed to read", file.name, e);
+      }
+    })
+  );
+
+  // Read HTML text
+  const html = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(String(reader.result)));
+    reader.addEventListener("error", reject);
+    reader.readAsText(htmlFile);
+  });
+
+  const rewritten = inlineAssets(html, assetMap);
+  loadDeck(rewritten, htmlFile.name);
+  els.deckFolder.value = "";
+}
+
+/** Replace relative src/url() references with inline data URLs. */
+function inlineAssets(html, assetMap) {
+  if (!assetMap.size) return html;
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, "text/html");
+
+  // Fix src attributes on media elements
+  doc.querySelectorAll("img[src], video[src], source[src], audio[src]").forEach((el) => {
+    const src = el.getAttribute("src");
+    const resolved = resolveAssetUrl(assetMap, src);
+    if (resolved) el.setAttribute("src", resolved);
+  });
+
+  // Fix inline style url() references
+  doc.querySelectorAll("[style]").forEach((el) => {
+    const style = el.getAttribute("style");
+    const fixed = style.replace(/url\((['"]?)([^'"\)\s]+)\1\)/g, (match, q, url) => {
+      const resolved = resolveAssetUrl(assetMap, url);
+      return resolved ? `url('${resolved}')` : match;
+    });
+    if (fixed !== style) el.setAttribute("style", fixed);
+  });
+
+  // Fix <style> tag url() references
+  doc.querySelectorAll("style").forEach((styleEl) => {
+    styleEl.textContent = styleEl.textContent.replace(
+      /url\((['"]?)([^'"\)\s]+)\1\)/g,
+      (match, q, url) => {
+        const resolved = resolveAssetUrl(assetMap, url);
+        return resolved ? `url('${resolved}')` : match;
+      }
+    );
+  });
+
+  return "<!doctype html>\n" + doc.documentElement.outerHTML;
+}
+
+/** Try to resolve a relative URL against the asset map. Returns dataURL or null. */
+function resolveAssetUrl(assetMap, src) {
+  if (!src) return null;
+  if (src.startsWith("data:") || src.startsWith("http://") || src.startsWith("https://") || src.startsWith("//")) return null;
+  if (assetMap.has(src)) return assetMap.get(src);
+  const normalized = src.replace(/^\.\//,"");
+  if (assetMap.has(normalized)) return assetMap.get(normalized);
+  const filename = src.split("/").pop();
+  if (assetMap.has(filename)) return assetMap.get(filename);
+  return null;
 }
 
 function sampleDeck() {

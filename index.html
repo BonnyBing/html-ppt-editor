@@ -19,6 +19,8 @@
         <div class="top-actions">
           <label class="button primary" for="deckFile">上传 HTML</label>
           <input id="deckFile" type="file" accept=".html,.htm,text/html" hidden />
+          <label class="button" for="deckFolder" title="上传包含 HTML 和图片资源的整个文件夹">上传文件夹</label>
+          <input id="deckFolder" type="file" webkitdirectory multiple hidden />
           <button id="loadSample" class="button" type="button">载入示例</button>
           <button id="exportDeck" class="button accent" type="button">导出 HTML</button>
         </div>
@@ -54,7 +56,7 @@
           </div>
           <label class="drop-zone" for="deckFile">
             <span>点击上传 HTML 文件</span>
-            <small>支持 .html / .htm；编辑完成后一键导出</small>
+            <small>包含图片？请用顶部「上传文件夹」导入完整资源目录</small>
           </label>
         </section>
 
