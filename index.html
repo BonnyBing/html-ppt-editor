@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HTML PPT Editor</title>
+    <link rel="stylesheet" href="./styles.css?v=20260528-1" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">H</span>
+          <div>
+            <strong>HTML PPT Editor</strong>
+            <span>导入、编辑、导出网页演示稿</span>
+          </div>
+        </div>
+        <div class="top-actions">
+          <label class="button primary" for="deckFile">上传 HTML</label>
+          <input id="deckFile" type="file" accept=".html,.htm,text/html" hidden />
+          <button id="loadSample" class="button" type="button">载入示例</button>
+          <button id="exportDeck" class="button accent" type="button">导出 HTML</button>
+        </div>
+      </header>
+
+      <aside class="slide-rail">
+        <div class="panel-title">
+          <span>幻灯片</span>
+          <button id="refreshSlides" class="icon-button" type="button" title="刷新幻灯片列表">R</button>
+        </div>
+        <div id="slideList" class="slide-list"></div>
+      </aside>
+
+      <main class="workspace">
+        <div class="workspace-toolbar">
+          <div class="segmented">
+            <button id="selectMode" class="active" type="button">选择</button>
+            <button id="moveMode" type="button">移动</button>
+          </div>
+          <div class="zoom-control">
+            <button id="zoomOut" class="icon-button" type="button" title="缩小">-</button>
+            <span id="zoomLabel">100%</span>
+            <button id="zoomIn" class="icon-button" type="button" title="放大">+</button>
+          </div>
+          <div id="statusText" class="status-text">上传一个 HTML PPT 开始编辑</div>
+        </div>
+
+        <section id="emptyState" class="empty-state">
+          <div class="empty-copy">
+            <span class="eyebrow">本地编辑器</span>
+            <h1>把 HTML PPT 当成幻灯片来改</h1>
+            <p>上传 `frontend-slides` 或 `beautiful-html-templates` 生成的 HTML，选择元素后修改文字、颜色、大小、位置、动画和媒体。</p>
+          </div>
+          <label class="drop-zone" for="deckFile">
+            <span>点击上传 HTML 文件</span>
+            <small>支持 .html / .htm；编辑完成后一键导出</small>
+          </label>
+        </section>
+
+        <div id="canvasHost" class="canvas-host hidden">
+          <iframe id="deckFrame" title="HTML PPT preview"></iframe>
+        </div>
+      </main>
+
+      <aside class="inspector">
+        <div class="panel-title">
+          <span>属性</span>
+          <button id="clearSelection" class="icon-button" type="button" title="取消选择">X</button>
+        </div>
+
+        <section class="inspector-section selected-summary">
+          <span class="section-kicker">当前对象</span>
+          <strong id="selectedName">未选择</strong>
+          <small id="selectedMeta">在画布中点击文字、图片、视频或形状</small>
+        </section>
+
+        <section class="inspector-section">
+          <div class="section-row">
+            <span class="section-kicker">文字</span>
+            <button id="addText" class="mini-button" type="button">添加文字</button>
+          </div>
+          <textarea id="textContent" rows="4" placeholder="选择文字元素后编辑内容"></textarea>
+          <div class="control-grid three">
+            <label>字号 <input id="fontSize" type="number" min="6" max="280" step="1" /></label>
+            <label>颜色 <input id="textColor" type="color" /></label>
+            <label>背景 <input id="bgColor" type="color" /></label>
+          </div>
+          <label class="wide-label">字体
+            <input id="fontFamily" type="text" placeholder="例如: Georgia, serif" />
+          </label>
+          <div class="button-row">
+            <button id="boldBtn" type="button">B</button>
+            <button id="italicBtn" type="button">I</button>
+            <button id="underlineBtn" type="button">U</button>
+            <button data-align="left" class="align-btn" type="button">左</button>
+            <button data-align="center" class="align-btn" type="button">中</button>
+            <button data-align="right" class="align-btn" type="button">右</button>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <span class="section-kicker">位置与尺寸</span>
+          <div class="control-grid four">
+            <label>X <input id="posX" type="number" step="1" /></label>
+            <label>Y <input id="posY" type="number" step="1" /></label>
+            <label>W <input id="posW" type="number" min="1" step="1" /></label>
+            <label>H <input id="posH" type="number" min="1" step="1" /></label>
+          </div>
+          <div class="button-row">
+            <button data-nudge="0,-10" type="button">上</button>
+            <button data-nudge="-10,0" type="button">左</button>
+            <button data-nudge="10,0" type="button">右</button>
+            <button data-nudge="0,10" type="button">下</button>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <span class="section-kicker">动画</span>
+          <div class="control-grid two">
+            <label>效果
+              <select id="animationPreset">
+                <option value="">无</option>
+                <option value="ppt-anim-fade">淡入</option>
+                <option value="ppt-anim-rise">上浮</option>
+                <option value="ppt-anim-zoom">缩放</option>
+                <option value="ppt-anim-wipe">擦入</option>
+                <option value="ppt-anim-pulse">强调</option>
+              </select>
+            </label>
+            <label>时长 <input id="animDuration" type="number" min="0.1" max="10" step="0.1" value="0.8" /></label>
+            <label>延迟 <input id="animDelay" type="number" min="0" max="20" step="0.1" value="0" /></label>
+            <label>曲线
+              <select id="animEase">
+                <option value="cubic-bezier(.2,.8,.2,1)">平滑</option>
+                <option value="ease-out">ease-out</option>
+                <option value="linear">linear</option>
+              </select>
+            </label>
+          </div>
+          <button id="applyAnimation" class="wide-button" type="button">应用动画</button>
+        </section>
+
+        <section class="inspector-section">
+          <span class="section-kicker">媒体</span>
+          <div class="media-actions">
+            <label class="mini-button" for="insertMedia">插入图片/视频</label>
+            <input id="insertMedia" type="file" accept="image/*,video/*" hidden />
+            <label class="mini-button" for="replaceMedia">替换选中媒体</label>
+            <input id="replaceMedia" type="file" accept="image/*,video/*" hidden />
+          </div>
+          <label class="wide-label">媒体说明
+            <input id="mediaAlt" type="text" placeholder="图片 alt 或视频 title" />
+          </label>
+        </section>
+
+        <section class="inspector-section danger-zone">
+          <span class="section-kicker">对象操作</span>
+          <div class="button-row">
+            <button id="duplicateEl" type="button">复制</button>
+            <button id="deleteEl" type="button">删除</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <script type="module" src="./src/app.js?v=20260528-1"></script>
+  </body>
+</html>
