@@ -605,13 +605,44 @@ function ensureAnimationStyle() {
 function insertMedia(file) {
   if (!file || !state.doc) return;
   readFileAsDataUrl(file).then((src) => {
-    const media = createMediaElement(file, src);
     const slide = state.slides[state.currentSlide] || state.doc.body;
-    ensurePositionedContainer(slide);
+    ensurePositionedContainer(slide); // ensure position:relative BEFORE measuring rects
+
+    const isVideo = file.type.startsWith("video/");
+    const media = state.doc.createElement(isVideo ? "video" : "img");
+    media.src = src;
+    if (isVideo) { media.controls = true; media.muted = true; }
+    else { media.alt = file.name; }
+
+    const slideRect = slide.getBoundingClientRect();
+    let left, top, w, h;
+
+    if (state.selected && state.selected !== slide && state.selected !== state.doc.body) {
+      // Place image exactly over the selected element
+      const selRect = state.selected.getBoundingClientRect();
+      left = Math.round(selRect.left - slideRect.left);
+      top  = Math.round(selRect.top  - slideRect.top);
+      w    = Math.round(Math.max(40, selRect.width));
+      h    = Math.round(Math.max(40, selRect.height));
+    } else {
+      // No selection: center a reasonably-sized image in the slide
+      w    = Math.min(640, Math.max(200, Math.round(slideRect.width  * 0.5)));
+      h    = Math.min(360, Math.max(150, Math.round(slideRect.height * 0.45)));
+      left = Math.max(0, Math.round((slideRect.width  - w) / 2));
+      top  = Math.max(0, Math.round((slideRect.height - h) / 2));
+    }
+
+    media.style.cssText = [
+      "position:absolute",
+      `left:${left}px`, `top:${top}px`,
+      `width:${w}px`,   `height:${h}px`,
+      "object-fit:cover", "z-index:18",
+    ].join(";");
+
     slide.appendChild(media);
     selectElement(media);
     els.insertMedia.value = "";
-    setStatus(`已插入 ${file.type.startsWith("video/") ? "视频" : "图片"}`);
+    setStatus(`已插入 ${isVideo ? "视频" : "图片"}（已覆盖到选中元素位置）`);
   });
 }
 
@@ -632,38 +663,12 @@ function replaceMedia(file) {
 }
 
 function createMediaElement(file, src) {
+  // Creates a bare media element (no positioning) — used by replaceMedia
   const isVideo = file.type.startsWith("video/");
   const media = state.doc.createElement(isVideo ? "video" : "img");
   media.src = src;
-  if (isVideo) {
-    media.controls = true;
-    media.muted = true;
-  } else {
-    media.alt = file.name;
-  }
-  // Determine insertion size (capped to half the slide)
-  const slide = state.slides[state.currentSlide] || state.doc.body;
-  const slideRect = slide.getBoundingClientRect();
-  const w = Math.min(640, Math.max(200, Math.round(slideRect.width * 0.5)));
-  const h = Math.min(360, Math.max(150, Math.round(slideRect.height * 0.45)));
-  // Place centered on last click position, or center of slide as fallback
-  let left, top;
-  if (state.lastClick) {
-    left = Math.round(state.lastClick.x - w / 2);
-    top = Math.round(state.lastClick.y - h / 2);
-  } else {
-    left = Math.max(0, Math.round((slideRect.width - w) / 2));
-    top = Math.max(0, Math.round((slideRect.height - h) / 2));
-  }
-  media.style.cssText = [
-    "position:absolute",
-    `left:${left}px`,
-    `top:${top}px`,
-    `width:${w}px`,
-    `height:${h}px`,
-    "object-fit:cover",
-    "z-index:18",
-  ].join(";");
+  if (isVideo) { media.controls = true; media.muted = true; }
+  else { media.alt = file.name; }
   return media;
 }
 
@@ -952,24 +957,27 @@ async function handleFolderUpload(event) {
 }
 
 /** Replace relative src/url() references with inline data URLs.
- *  Uses pure string regex to avoid DOMParser round-trip corruption.
+ *  Pure string regex — does NOT touch the HTML structure.
  */
 function inlineAssets(html, assetMap) {
   if (!assetMap.size) return html;
 
-  // 1. Fix src="..." on <img>, <video>, <source>, <audio>
+  // 1. Replace src="..." in <img>, <video>, <source>, <audio> tags
+  //    Use [^] to match across newlines (unlike . which doesn't)
   html = html.replace(
-    /(<(?:img|video|source|audio)(?:\s[^>]*)?)\bsrc=(["'])([^"']+)\2/gi,
-    (match, prefix, q, src) => {
+    /<(img|video|source|audio)(\s[^]*?)?\bsrc=(["'])([^"']+)\3/gi,
+    (match, tag, attrs, q, src) => {
       const resolved = resolveAssetUrl(assetMap, src);
-      return resolved ? `${prefix}src=${q}${resolved}${q}` : match;
+      if (!resolved) return match;
+      return `<${tag}${attrs || ""} src=${q}${resolved}${q}`;
     }
   );
 
-  // 2. Fix url(...) in style attributes and <style> blocks
+  // 2. Replace url("...") / url('...') / url(...) in style blocks and attributes
   html = html.replace(
-    /url\((['"]?)([^'")\s]+)\1\)/g,
-    (match, q, url) => {
+    /url\(("([^"]*)"|'([^']*)'|([^)\s"']+))\)/g,
+    (match, _, dq, sq, unq) => {
+      const url = dq ?? sq ?? unq;
       const resolved = resolveAssetUrl(assetMap, url);
       return resolved ? `url('${resolved}')` : match;
     }
