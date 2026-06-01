@@ -27,6 +27,7 @@ const state = {
   mode: "select",
   dragging: null,
   resizeDrag: null,
+  lastClick: null,  // { x, y } relative to current slide, for media insertion
 };
 
 const els = {
@@ -234,6 +235,15 @@ function bindFrameEvents() {
 }
 
 function handleMouseDown(event) {
+  // Track click position relative to the current slide for media insertion
+  const slide = state.slides?.[state.currentSlide] || state.doc?.body;
+  if (slide && !event.target.closest("[data-rh]")) {
+    const slideRect = slide.getBoundingClientRect();
+    state.lastClick = {
+      x: event.clientX - slideRect.left,
+      y: event.clientY - slideRect.top,
+    };
+  }
   const resizeHandle = event.target.closest("[data-rh]");
   if (resizeHandle && state.selected) {
     startResize(event, resizeHandle.dataset.rh);
@@ -631,13 +641,20 @@ function createMediaElement(file, src) {
   } else {
     media.alt = file.name;
   }
-  // Center within the current slide's visible bounds
+  // Determine insertion size (capped to half the slide)
   const slide = state.slides[state.currentSlide] || state.doc.body;
   const slideRect = slide.getBoundingClientRect();
   const w = Math.min(640, Math.max(200, Math.round(slideRect.width * 0.5)));
   const h = Math.min(360, Math.max(150, Math.round(slideRect.height * 0.45)));
-  const left = Math.max(0, Math.round((slideRect.width - w) / 2));
-  const top = Math.max(0, Math.round((slideRect.height - h) / 2));
+  // Place centered on last click position, or center of slide as fallback
+  let left, top;
+  if (state.lastClick) {
+    left = Math.round(state.lastClick.x - w / 2);
+    top = Math.round(state.lastClick.y - h / 2);
+  } else {
+    left = Math.max(0, Math.round((slideRect.width - w) / 2));
+    top = Math.max(0, Math.round((slideRect.height - h) / 2));
+  }
   media.style.cssText = [
     "position:absolute",
     `left:${left}px`,
@@ -934,41 +951,31 @@ async function handleFolderUpload(event) {
   els.deckFolder.value = "";
 }
 
-/** Replace relative src/url() references with inline data URLs. */
+/** Replace relative src/url() references with inline data URLs.
+ *  Uses pure string regex to avoid DOMParser round-trip corruption.
+ */
 function inlineAssets(html, assetMap) {
   if (!assetMap.size) return html;
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, "text/html");
 
-  // Fix src attributes on media elements
-  doc.querySelectorAll("img[src], video[src], source[src], audio[src]").forEach((el) => {
-    const src = el.getAttribute("src");
-    const resolved = resolveAssetUrl(assetMap, src);
-    if (resolved) el.setAttribute("src", resolved);
-  });
+  // 1. Fix src="..." on <img>, <video>, <source>, <audio>
+  html = html.replace(
+    /(<(?:img|video|source|audio)(?:\s[^>]*)?)\bsrc=(["'])([^"']+)\2/gi,
+    (match, prefix, q, src) => {
+      const resolved = resolveAssetUrl(assetMap, src);
+      return resolved ? `${prefix}src=${q}${resolved}${q}` : match;
+    }
+  );
 
-  // Fix inline style url() references
-  doc.querySelectorAll("[style]").forEach((el) => {
-    const style = el.getAttribute("style");
-    const fixed = style.replace(/url\((['"]?)([^'"\)\s]+)\1\)/g, (match, q, url) => {
+  // 2. Fix url(...) in style attributes and <style> blocks
+  html = html.replace(
+    /url\((['"]?)([^'")\s]+)\1\)/g,
+    (match, q, url) => {
       const resolved = resolveAssetUrl(assetMap, url);
       return resolved ? `url('${resolved}')` : match;
-    });
-    if (fixed !== style) el.setAttribute("style", fixed);
-  });
+    }
+  );
 
-  // Fix <style> tag url() references
-  doc.querySelectorAll("style").forEach((styleEl) => {
-    styleEl.textContent = styleEl.textContent.replace(
-      /url\((['"]?)([^'"\)\s]+)\1\)/g,
-      (match, q, url) => {
-        const resolved = resolveAssetUrl(assetMap, url);
-        return resolved ? `url('${resolved}')` : match;
-      }
-    );
-  });
-
-  return "<!doctype html>\n" + doc.documentElement.outerHTML;
+  return html;
 }
 
 /** Try to resolve a relative URL against the asset map. Returns dataURL or null. */
