@@ -27,7 +27,8 @@ const state = {
   mode: "select",
   dragging: null,
   resizeDrag: null,
-  lastClick: null,  // { x, y } relative to current slide, for media insertion
+  lastClick: null,
+  scripts: [],  // original <script> tags stripped before editing, restored on export
 };
 
 const els = {
@@ -139,10 +140,28 @@ function loadDeck(html, filename) {
   state.filename = filename || "html-ppt.html";
   state.selected = null;
   state.doc = null;
+
+  // Strip <script> tags so the original PPT's JS doesn't run inside the editor
+  // and pollute the DOM (e.g. create duplicate navigation dots). They are
+  // re-injected verbatim on export so the final file is fully functional.
+  const { strippedHtml, scripts } = stripScripts(html);
+  state.scripts = scripts;
+
   els.emptyState.classList.add("hidden");
   els.canvasHost.classList.remove("hidden");
-  els.deckFrame.srcdoc = html;
+  els.deckFrame.srcdoc = strippedHtml;
   setStatus(`已载入 ${state.filename}`);
+}
+
+/** Remove all <script> tags from html and return them separately. */
+function stripScripts(html) {
+  const scripts = [];
+  // Match both inline (<script>...</script>) and external (<script src="..."></script>) tags
+  const strippedHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (match) => {
+    scripts.push(match);
+    return "";
+  });
+  return { strippedHtml, scripts };
 }
 
 els.deckFrame.addEventListener("load", () => {
@@ -685,7 +704,21 @@ function exportDeck() {
   if (!state.doc) return;
   const clone = state.doc.documentElement.cloneNode(true);
   cleanupForExport(clone);
-  const html = `<!doctype html>\n${clone.outerHTML}`;
+
+  let outerHtml = clone.outerHTML;
+
+  // Re-inject the original <script> tags that were stripped on load.
+  // Place them just before </body> (safe default position).
+  if (state.scripts.length) {
+    const scriptBlock = state.scripts.join("\n");
+    if (/\/body>/i.test(outerHtml)) {
+      outerHtml = outerHtml.replace(/<\/body>/i, `${scriptBlock}\n</body>`);
+    } else {
+      outerHtml += scriptBlock;
+    }
+  }
+
+  const html = `<!doctype html>\n${outerHtml}`;
   const blob = new Blob([html], { type: "text/html;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
