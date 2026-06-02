@@ -494,15 +494,13 @@ function makePositionable(element) {
   }
 }
 
+/** Returns element's CSS position relative to its offsetParent in layout px (unaffected by zoom). */
 function relativeRect(element) {
-  const rect = element.getBoundingClientRect();
-  const parent = element.offsetParent || element.parentElement || state.doc.body;
-  const parentRect = parent.getBoundingClientRect();
   return {
-    x: rect.left - parentRect.left,
-    y: rect.top - parentRect.top,
-    width: rect.width,
-    height: rect.height,
+    x: element.offsetLeft,
+    y: element.offsetTop,
+    width: element.offsetWidth,
+    height: element.offsetHeight,
   };
 }
 
@@ -512,22 +510,25 @@ function startDrag(event) {
   event.preventDefault();
   event.stopPropagation();
   makePositionable(state.selected);
-  const rect = relativeRect(state.selected);
   state.dragging = {
     startX: event.clientX,
     startY: event.clientY,
-    left: rect.x,
-    top: rect.y,
+    left: state.selected.offsetLeft,
+    top:  state.selected.offsetTop,
   };
 }
 
 function dragMove(event) {
   if (!state.dragging || !state.selected) return;
   event.preventDefault();
+  // event.clientX/Y is in iframe layout coordinates.
+  // The iframe is scaled by state.zoom via CSS transform,
+  // but mouse events inside the iframe are already in CSS layout space
+  // (the iframe's own coordinate system), so NO zoom division is needed here.
   const dx = event.clientX - state.dragging.startX;
   const dy = event.clientY - state.dragging.startY;
   state.selected.style.left = `${Math.round(state.dragging.left + dx)}px`;
-  state.selected.style.top = `${Math.round(state.dragging.top + dy)}px`;
+  state.selected.style.top  = `${Math.round(state.dragging.top  + dy)}px`;
   updatePositionInputs();
   positionResizeHandles(state.selected);
 }
@@ -892,15 +893,14 @@ function startResize(event, direction) {
   event.preventDefault();
   event.stopPropagation();
   makePositionable(state.selected);
-  const rect = relativeRect(state.selected);
   state.resizeDrag = {
     direction,
     startX: event.clientX,
     startY: event.clientY,
-    origX: rect.x,
-    origY: rect.y,
-    origW: rect.width,
-    origH: rect.height,
+    origX: state.selected.offsetLeft,
+    origY: state.selected.offsetTop,
+    origW: state.selected.offsetWidth,
+    origH: state.selected.offsetHeight,
   };
 }
 
@@ -913,17 +913,11 @@ function resizeMove(event) {
   let newX = origX, newY = origY, newW = origW, newH = origH;
   if (direction.includes("e")) newW = Math.max(20, origW + dx);
   if (direction.includes("s")) newH = Math.max(20, origH + dy);
-  if (direction.includes("w")) {
-    newW = Math.max(20, origW - dx);
-    newX = origX + origW - newW;
-  }
-  if (direction.includes("n")) {
-    newH = Math.max(20, origH - dy);
-    newY = origY + origH - newH;
-  }
-  state.selected.style.left = `${Math.round(newX)}px`;
-  state.selected.style.top = `${Math.round(newY)}px`;
-  state.selected.style.width = `${Math.round(newW)}px`;
+  if (direction.includes("w")) { newW = Math.max(20, origW - dx); newX = origX + origW - newW; }
+  if (direction.includes("n")) { newH = Math.max(20, origH - dy); newY = origY + origH - newH; }
+  state.selected.style.left   = `${Math.round(newX)}px`;
+  state.selected.style.top    = `${Math.round(newY)}px`;
+  state.selected.style.width  = `${Math.round(newW)}px`;
   state.selected.style.height = `${Math.round(newH)}px`;
   updatePositionInputs();
   positionResizeHandles(state.selected);
